@@ -1,0 +1,56 @@
+name: Build Static grub-mount 2.12
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-x86_64:
+    runs-on: ubuntu-latest
+    container:
+      image: alpine:latest
+
+    steps:
+      - name: Install build dependencies
+        run: |
+          apk add --no-cache \
+            build-base bison flex python3 curl xz \
+            linux-headers pkgconf \
+            fuse-dev fuse-static \
+            lvm2-dev lvm2-static
+          mkdir -p /usr/include/sys
+          touch /usr/include/sys/cdefs.h
+
+      - name: Download and extract GRUB 2.12
+        run: |
+          curl -fL https://ftp.gnu.org/gnu/grub/grub-2.12.tar.xz -o grub-2.12.tar.xz
+          tar -xf grub-2.12.tar.xz
+
+      - name: Configure and compile static grub-mount
+        run: |
+          cd grub-2.12
+          # GRUB 2.12 requires extra_deps.lst to exist in grub-core when building from tarball
+          touch grub-core/extra_deps.lst
+          ./configure \
+            --enable-grub-mount \
+            --disable-nls \
+            --disable-efiemu \
+            --disable-werror \
+            LDFLAGS="-static" \
+            CFLAGS="-Os"
+          make -j$(nproc) -C grub-core/lib/gnulib
+          make -j$(nproc) grub-mount
+
+      - name: Strip and verify binary
+        run: |
+          strip grub-2.12/grub-mount
+          file grub-2.12/grub-mount
+          ldd grub-2.12/grub-mount || true
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: grub-mount-2.12-linux-x86_64
+          path: grub-2.12/grub-mount
